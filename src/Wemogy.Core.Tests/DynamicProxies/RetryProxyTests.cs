@@ -187,4 +187,85 @@ public class RetryProxyTests
         doSomethingException.Should().BeOfType<PreconditionFailedErrorException>();
         flakyService.Attempts.Should().Be(1);
     }
+
+    [Fact]
+    public async Task RetryProxy_ShouldApplyThePredicateToAsynchronousMethods()
+    {
+        // Arrange: an asynchronous method hands the failure back as a faulted task instead of
+        // throwing into the policy's delegate, so the predicate is exercised on that path too -
+        // once for Task, once for Task<TResult>
+        var transientService = new FlakyService(
+            1,
+            () => Error.PreconditionFailed(
+                "Transient",
+                "Transient"));
+        var deterministicService = new FlakyService(
+            1,
+            () => Error.PreconditionFailed(
+                "Deterministic",
+                "Deterministic"));
+        var retryProxy = new RetryProxy<PreconditionFailedErrorException>(
+            Backoff.ExponentialBackoff(
+                TimeSpan.FromMilliseconds(10),
+                3),
+            e => e.Code == "Transient");
+        var wrappedTransientService = retryProxy.Wrap<IFlakyService>(transientService);
+        var wrappedDeterministicService = retryProxy.Wrap<IFlakyService>(deterministicService);
+
+        // Act
+        var getSomethingAsyncResult = await wrappedTransientService.GetSomethingAsync();
+        var getSomethingAsyncAttempts = transientService.Attempts;
+        transientService.Reset();
+        var doSomethingAsyncException =
+            await Record.ExceptionAsync(() => wrappedTransientService.DoSomethingAsync());
+        var doSomethingAsyncAttempts = transientService.Attempts;
+
+        var rejectedGetException =
+            await Record.ExceptionAsync(() => wrappedDeterministicService.GetSomethingAsync());
+        var rejectedGetAttempts = deterministicService.Attempts;
+        deterministicService.Reset();
+        var rejectedDoException =
+            await Record.ExceptionAsync(() => wrappedDeterministicService.DoSomethingAsync());
+
+        // Assert: the accepted cause recovered on the second attempt, the rejected one surfaced
+        // on the first instead of after three more
+        getSomethingAsyncResult.Should().Be(FlakyService.GetSomethingResult);
+        getSomethingAsyncAttempts.Should().Be(2);
+        doSomethingAsyncException.Should().BeNull();
+        doSomethingAsyncAttempts.Should().Be(2);
+
+        rejectedGetException.Should().BeOfType<PreconditionFailedErrorException>();
+        rejectedGetAttempts.Should().Be(1);
+        rejectedDoException.Should().BeOfType<PreconditionFailedErrorException>();
+        deterministicService.Attempts.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task RetryProxy_ShouldOnlyRetryTheAsynchronousMethodsInTheFilter()
+    {
+        // Arrange
+        var flakyService = new FlakyService(
+            1,
+            _exceptionFactory);
+        var retryProxy = new RetryProxy<PreconditionFailedErrorException>(
+                Backoff.ExponentialBackoff(
+                    TimeSpan.FromMilliseconds(10),
+                    3))
+            .OnlyForMethodsWithName(nameof(IFlakyService.GetSomethingAsync));
+        var wrappedFlakyService = retryProxy.Wrap<IFlakyService>(flakyService);
+
+        // Act
+        var getSomethingAsyncResult = await wrappedFlakyService.GetSomethingAsync();
+        var getSomethingAsyncAttempts = flakyService.Attempts;
+        flakyService.Reset();
+        var doSomethingAsyncException =
+            await Record.ExceptionAsync(() => wrappedFlakyService.DoSomethingAsync());
+
+        // Assert: the filtered method recovered, the one outside the filter was passed through
+        // untouched and faulted on its first attempt
+        getSomethingAsyncResult.Should().Be(FlakyService.GetSomethingResult);
+        getSomethingAsyncAttempts.Should().Be(2);
+        doSomethingAsyncException.Should().BeOfType<PreconditionFailedErrorException>();
+        flakyService.Attempts.Should().Be(1);
+    }
 }
