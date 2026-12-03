@@ -110,4 +110,81 @@ public class RetryProxyTests
         getSomethingAsyncException.Should().NotBeNull();
         getSomethingAsyncException.Should().BeOfType<PreconditionFailedErrorException>();
     }
+
+    [Fact]
+    public void RetryProxy_ShouldRetryWhenThePredicateHolds()
+    {
+        // Arrange
+        var flakyService = new FlakyService(
+            2,
+            () => Error.PreconditionFailed(
+                "Transient",
+                "Transient"));
+        var retryProxy = new RetryProxy<PreconditionFailedErrorException>(
+            Backoff.ExponentialBackoff(
+                TimeSpan.FromMilliseconds(10),
+                3),
+            e => e.Code == "Transient");
+        var wrappedFlakyService = retryProxy.Wrap<IFlakyService>(flakyService);
+
+        // Act
+        var getSomethingResult = wrappedFlakyService.GetSomething();
+
+        // Assert
+        getSomethingResult.Should().Be(FlakyService.GetSomethingResult);
+        flakyService.Attempts.Should().Be(3);
+    }
+
+    [Fact]
+    public void RetryProxy_ShouldNotRetryWhenThePredicateDoesNotHold()
+    {
+        // Arrange: the same exception type the proxy handles, but a cause the predicate rejects -
+        // a deterministic failure that a replay would only confirm, at the cost of the backoff
+        var flakyService = new FlakyService(
+            1,
+            () => Error.PreconditionFailed(
+                "Deterministic",
+                "Deterministic"));
+        var retryProxy = new RetryProxy<PreconditionFailedErrorException>(
+            Backoff.ExponentialBackoff(
+                TimeSpan.FromMilliseconds(10),
+                3),
+            e => e.Code == "Transient");
+        var wrappedFlakyService = retryProxy.Wrap<IFlakyService>(flakyService);
+
+        // Act
+        var getSomethingException = Record.Exception(() => wrappedFlakyService.GetSomething());
+
+        // Assert: it surfaced on the first attempt, instead of after three more
+        getSomethingException.Should().BeOfType<PreconditionFailedErrorException>();
+        flakyService.Attempts.Should().Be(1);
+    }
+
+    [Fact]
+    public void RetryProxy_ShouldOnlyRetryTheMethodsInTheFilter()
+    {
+        // Arrange
+        var flakyService = new FlakyService(
+            1,
+            _exceptionFactory);
+        var retryProxy = new RetryProxy<PreconditionFailedErrorException>(
+                Backoff.ExponentialBackoff(
+                    TimeSpan.FromMilliseconds(10),
+                    3))
+            .OnlyForMethodsWithName(nameof(IFlakyService.GetSomething));
+        var wrappedFlakyService = retryProxy.Wrap<IFlakyService>(flakyService);
+
+        // Act
+        var getSomethingResult = wrappedFlakyService.GetSomething();
+        var getSomethingAttempts = flakyService.Attempts;
+        flakyService.Reset();
+        var doSomethingException = Record.Exception(() => wrappedFlakyService.DoSomething());
+
+        // Assert: the filtered method recovered, the one outside the filter was passed through
+        // untouched and threw on its first attempt
+        getSomethingResult.Should().Be(FlakyService.GetSomethingResult);
+        getSomethingAttempts.Should().Be(2);
+        doSomethingException.Should().BeOfType<PreconditionFailedErrorException>();
+        flakyService.Attempts.Should().Be(1);
+    }
 }
