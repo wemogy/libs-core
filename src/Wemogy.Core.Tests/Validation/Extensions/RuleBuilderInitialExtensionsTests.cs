@@ -178,18 +178,21 @@ namespace Wemogy.Core.Tests.Validation.Extensions
             validationResult.IsValid.Should().BeTrue();
         }
 
-        [Fact]
-        public void MustBeAValidSlugTestValidator_MustThrow_IfEmpty()
+        [Theory]
+        [InlineData("")]
+        [InlineData("   ")]
+        public void MustBeAValidSlugTestValidator_MustThrow_IfEmpty(string value)
         {
             // Arrange
             var user = new User()
             {
-                Firstname = string.Empty
+                Firstname = value
             };
             var validator = new MustBeAValidSlugTestValidator();
 
             // Act and Assert
-            Assert.Throws<ValidationException>(() => validator.ValidateAndThrow(user));
+            var exception = Assert.Throws<ValidationException>(() => validator.ValidateAndThrow(user));
+            Assert.Single(exception.Errors).ErrorMessage.Should().Be("'Firstname' must not be empty.");
         }
 
         [Theory]
@@ -201,6 +204,7 @@ namespace Wemogy.Core.Tests.Validation.Extensions
         [InlineData("ViệtNam")]
         [InlineData("-realtime")]
         [InlineData("realtime-")]
+        [InlineData("real--time")]
         public void MustBeAValidSlugTestValidator_MustThrow_IfContainNotAllowCharacters(string slug)
         {
             // Arrange
@@ -214,7 +218,9 @@ namespace Wemogy.Core.Tests.Validation.Extensions
             var validationResult = validator.Validate(user);
 
             // Assert
-            Assert.Throws<ValidationException>(() => validator.ValidateAndThrow(user));
+            var exception = Assert.Throws<ValidationException>(() => validator.ValidateAndThrow(user));
+            Assert.Single(exception.Errors).ErrorMessage.Should().Be(
+                "'Firstname' must use lowercase letters (a-z) with optional single hyphens between words.");
         }
     }
 }

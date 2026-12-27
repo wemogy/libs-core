@@ -42,7 +42,9 @@ namespace Wemogy.Core.Validation.Extensions
         {
             return ruleBuilder
                 .Matches("^(?!-)[a-z]+(?:-[a-z]+)*(?!-)$")
-                .WithMessage("The slug cannot contain special characters.");
+                .WithMessage((_, value) => string.IsNullOrWhiteSpace(value)
+                    ? "'{PropertyName}' must not be empty."
+                    : "'{PropertyName}' must use lowercase letters (a-z) with optional single hyphens between words.");
         }
     }
 }
